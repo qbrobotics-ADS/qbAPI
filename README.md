@@ -1,106 +1,173 @@
-### IMPORTANT: Versioning:
-Each of the repositories in the following table has a version number
-composed of 3 numbers in the form: **v x.y.z**
+# qbAPI
 
-|  Tools  [T]    |  Libraries [L] |  Firmware [F]            |
-|-----------------|---------------|--------------------------|
-| qbmove simulink | qbAPI         | qbmove firmware          |
-| qbadmin         |               | qbmove advanced firmware |
-|                 |               | hand firmware micro      |
+[English](#english) · [Italiano](#italiano)
 
-E.g. **xT** is the **x** number of the Tools whereas **yF** is the **y** number of the Firmware version.
+## English
 
-- Every change in the number **z** means a change in the respective repo which not implies changes in other repos.
-- Every change in the number **y** in a repo is backward compatible reading the table from right to left. This means that
-if you have some new feature in a Firmware, you can still use old Libraries and Tools for management, but of course
-you will not be able to use the new features. In this case the rule is **yF >= yL >= yT**.
-- Every change in the number **x** means a change which is not backward compatible, hence you will need to update
-everything to use it. In this case the rule is **xF = xL = xT**.
+qbAPI is a static library for communicating with qbrobotics and NMMI devices
+over a serial port. It provides functions for reading and setting qbSoftHand 2
+Research synergies and for accessing NMMI IMU, ADC, encoder, and SD card data.
 
-Summarising
-- **z** independent
-- **yF >= yL >= yT**
-- **xF = xL = xT**
+### Build on Windows
 
-E.g.
+Install GNU Make and MinGW-w64. Make sure `make`, `gcc`, `g++`, and `ar`
+are on your `PATH`. Run the following command from the repository root.
 
-| Tools          | Libraries    | Firmware               | Compatible |
-|----------------|--------------|------------------------|------------|
-| qbadmin v4.2.3 | qbAPI v4.5.0 | qbmove firmware v4.6.7 | YES        |
-| qbadmin v3.2.3 | qbAPI v4.5.0 | qbmove firmware v4.6.7 | NO         |
-| qbadmin v4.2.3 | qbAPI v4.5.7 | qbmove firmware v4.5.0 | YES        |
+```powershell
+make
+```
 
+The static library is written to `lib_win/libqbmove_comm.a`.
 
-# What is this?
+### Build on Linux
 
-These are the C/C++ libraries to interact with *qbMove* and *qbHand*
+Install GNU Make, GCC/G++, and Binutils. Run the following command from the repository root.
 
-If you want to use these libraries with [*qbadmin*](https://bitbucket.org/qbrobotics/qbdevice-admin) software, be sure to organize your folder as follows:
+```bash
+make
+```
 
-* your_workingcopy
-    * qbAPI
-    * qbadmin
+The static library is written to `lib_unix/libqbmove_comm.a`.
 
-## Installation requirements
+### Use the library
 
-The simplest way to compile these libraries is by using the command line utility *make*.
-To do so, you will need also the *gcc/g++* compiler installed on your system.
+Add `src/` to your compiler's include path. Include
+`qbmove_communications.h` for serial communication and Research commands.
+Include `cp_communications.h` for NMMI functions. Compile C files with
+`gcc` and link with `g++`, placing the static library after the object
+files that use it. Use the library built for your platform and architecture.
 
-> NOTE: if it is the first time you use qbrobotics devices on your computer, it is possible that
-> you need to download the drivers to let your computer see the port correctly.
-> To do that visit [FTDI driver](http://www.ftdichip.com/Drivers/VCP.htm) webpage -> VCP drivers
-> and download the proper driver depending on your OS
+### Read Research synergies
 
-### Unix
-You should have both *gcc/g++* and *make* installed. 
+Save this example as `read_synergies.c` in the repository root. It opens
+the selected port at 2,000,000 baud and reads the two synergies once.
+Set the baud rate in the example to match your device if it differs.
 
-### MacOSX
-Download *XCode* from Mac App Store, this will install *gcc/g++* and *make* utility.
+```c
+#include "qbmove_communications.h"
+#include <stdio.h>
+#include <stdlib.h>
 
-### Windows
-Download [MinGW](http://www.mingw.org) and install it. Open MinGW Installation
-Manager, from the left panel select basic setup, then from the right panel select
-mingw32-base and mingw32-gcc-g++, then click on `Installation -> Apply Changes`.
-This will install the *gcc/g++* compiler. To use it from the command line you need
-to provide to windows the binary path to the executable. Go to System Properties
-and click on Environment Variables. In the System Variable windows, look for `path`,
-select it and click `edit`. Go to the end of the Variable Value field, add a `;`
-separator and add the path to the binary folder for gcc (usually it is in `C:\MinGW\bin`).
+int main(int argc, char **argv)
+{
+    if (argc != 3) {
+        fprintf(stderr, "Usage: %s <serial-port> <device-id>\n", argv[0]);
+        return EXIT_FAILURE;
+    }
 
-Download the *make* utility from
-[here](http://gnuwin32.sourceforge.net/packages/make.htm). Follow the installation
-instruction. In the end you will need to add the binary path to the Environment
-Variables. To do that follow the previous steps. (Usually the binary folder
-for the make utility is in `C:\Program Files (x86)\GnuWin32\bin`).
+    char *end;
+    long id = strtol(argv[2], &end, 10);
+    if (end == argv[2] || *end != '\0' || id < 1 || id > 255) {
+        fputs("Device ID must be an integer from 1 to 255.\n", stderr);
+        return EXIT_FAILURE;
+    }
 
->NOTE: if you have the CMD already opened when performing the installation,
->you probably will need to reopen a new one to be able to use the utilities.
+    comm_settings settings;
+    if (openRS485Baud(&settings, argv[1], 2000000) < 0) {
+        fprintf(stderr, "Could not open %s.\n", argv[1]);
+        return EXIT_FAILURE;
+    }
 
+    short synergies[2];
+    int status = commGetSynergies(&settings, (int)id, synergies);
+    closeRS485(&settings);
 
-### Compile the libraries
+    if (status < 0) {
+        fputs("Could not read synergies.\n", stderr);
+        return EXIT_FAILURE;
+    }
+    printf("S1=%hd S2=%hd\n", synergies[0], synergies[1]);
+    return EXIT_SUCCESS;
+}
+```
 
-Open the Terminal (UNIX and MacOSX) or the CMD (Windows), reach the
-`/src` folder and type `make`. Depending on your OS you should
-see a folder tree like this:
+Replace `COM11` or `/dev/ttyUSB0` with your serial port and `1` with
+the device ID. On Linux, your user needs permission to open the serial port.
 
-* qbAPI
-    * lib_win
-        * libqbmove_comm.a
-    * objs_win
-    * src
-    * license.txt
-    * README.txt
+**Windows**
 
-or this:
+```powershell
+gcc -Isrc -c read_synergies.c -o read_synergies.o
+g++ -o read_synergies.exe read_synergies.o lib_win/libqbmove_comm.a
+.\read_synergies.exe COM11 1
+```
 
-* qbAPI
-    * lib_unix
-        * libqbmove_comm.a
-    * objs_unix
-    * src
-    * license.txt
-    * README.txt
+**Linux**
 
-> The generated `libqbmove_comm.a` is a static library and
-> can be used in your own application.
-> It is also used by [*qbadmin*](https://bitbucket.org/qbrobotics/qbdevice-admin).
+```bash
+gcc -Isrc -c read_synergies.c -o read_synergies.o
+g++ -o read_synergies read_synergies.o lib_unix/libqbmove_comm.a
+./read_synergies /dev/ttyUSB0 1
+```
+
+### Licenses
+
+See [LICENSE.txt](LICENSE.txt) and [LICENSE-NMMI.txt](LICENSE-NMMI.txt).
+
+## Italiano
+
+qbAPI è una libreria statica per comunicare con dispositivi qbrobotics e NMMI
+tramite porta seriale. Espone funzioni per leggere e impostare le sinergie
+della qbSoftHand 2 Research e accedere ai dati di IMU, ADC, encoder e scheda SD
+dei dispositivi NMMI.
+
+### Compilazione su Windows
+
+Installa GNU Make e MinGW-w64. Verifica che `make`, `gcc`, `g++` e `ar`
+siano nel `PATH`. Esegui il comando dalla radice del repository.
+
+```powershell
+make
+```
+
+La libreria statica viene generata in `lib_win/libqbmove_comm.a`.
+
+### Compilazione su Linux
+
+Installa GNU Make, GCC/G++ e Binutils. Esegui il comando dalla radice del repository.
+
+```bash
+make
+```
+
+La libreria statica viene generata in `lib_unix/libqbmove_comm.a`.
+
+### Uso della libreria
+
+Aggiungi `src/` al percorso di ricerca degli header del compilatore.
+Includi `qbmove_communications.h` per la comunicazione seriale e i comandi
+Research. Includi `cp_communications.h` per le funzioni NMMI. Compila i
+file C con `gcc` e usa `g++` per il linking. Passa la libreria statica dopo
+i file oggetto che la usano. Usa la libreria compilata per la tua piattaforma
+e architettura.
+
+### Esempio di lettura delle sinergie Research
+
+Salva [il codice dell'esempio](#read-research-synergies) come
+`read_synergies.c` nella radice del repository. L'esempio apre la porta a
+2.000.000 baud e legge una volta le due sinergie. Imposta nel codice il
+baud rate del tuo dispositivo se è diverso.
+
+Sostituisci `COM11` o `/dev/ttyUSB0` con la tua porta seriale e `1` con
+l'ID del dispositivo. Su Linux, il tuo utente deve avere accesso alla porta
+seriale.
+
+**Windows**
+
+```powershell
+gcc -Isrc -c read_synergies.c -o read_synergies.o
+g++ -o read_synergies.exe read_synergies.o lib_win/libqbmove_comm.a
+.\read_synergies.exe COM11 1
+```
+
+**Linux**
+
+```bash
+gcc -Isrc -c read_synergies.c -o read_synergies.o
+g++ -o read_synergies read_synergies.o lib_unix/libqbmove_comm.a
+./read_synergies /dev/ttyUSB0 1
+```
+
+### Licenze
+
+Vedi [LICENSE.txt](LICENSE.txt) e [LICENSE-NMMI.txt](LICENSE-NMMI.txt).
