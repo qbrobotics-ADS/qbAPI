@@ -117,8 +117,10 @@ enum qbmove_command
                                         ///  of communication
     CMD_EXT_DRIVE               = 145,  ///< Command to set the actual measurements as inputs
                                         ///  to another device (Only for Armslider device)
-    CMD_GET_JOYSTICK            = 146   ///< Command to get the joystick measurements (Only 
+    CMD_GET_JOYSTICK            = 146,   ///< Command to get the joystick measurements (Only 
                                         ///  for devices driven by a joystick)
+    CMD_SET_SYNERGIES           = 148,  ///< Command to set the synergies to SoftHand 2 // [ADS]
+    CMD_GET_SYNERGIES           = 149,  ///< Command to get the synergies of SoftHand 2 // [ADS]                                                                             
 };
 
 /** \} */
@@ -164,7 +166,15 @@ enum qbmove_parameter
     PARAM_CURRENT_LOOKUP         = 23,  ///< Table of values used to calculate 
                                         ///  an estimated current of the SoftHand
     PARAM_DL_POS_PID             = 24,  ///< Double loop position PID
-    PARAM_DL_CURR_PID            = 25   ///< Double loop current PID
+    PARAM_DL_CURR_PID            = 25,   ///< Double loop current PID
+
+    PARAM_JOYSTICK_THRESHOLD     = 26,  ///< Joystick threshold for joystick control
+    PARAM_JOYSTICK_GAINS         = 27,  ///< Gains set to regulate Joystick readings
+
+    PARAM_SYN_LIMIT_FLAG         = 28,  ///< Enable/disable synergy limiting // [ADS]
+    PARAM_SYN_LIMIT              = 29   ///< Synergy limit values
+                                        ///  | int32     | int32     | int32     | int32     |
+                                        ///  | INF_LIM_1 | SUP_LIM_1 | INF_LIM_2 | SUP_LIM_2 |
 };
 //** \} */
 
@@ -197,9 +207,11 @@ enum qbmove_input_mode
                                         ///  position
     INPUT_MODE_EMG_FCFS         = 4,    ///< Use 2 EMG. First reaching threshold
                                         ///  wins and its value defines hand closure
-    INPUT_MODE_EMG_FCFS_ADV     = 5     ///< Use 2 EMG. First reaching threshold
+    INPUT_MODE_EMG_FCFS_ADV     = 5,     ///< Use 2 EMG. First reaching threshold
                                         ///  wins and its value defines hand closure
                                         ///  Wait for both EMG to lower under threshold
+    INPUT_MODE_JOYSTICK         = 6,    ///< Joystick input mode
+    INPUT_MODE_EMG_PROPORTIONAL_NC     = 7    ///< EMG Normally closed.
 };
 
 //============================================================     control modes
@@ -239,7 +251,8 @@ enum data_types {
     TYPE_INT32   = 5,
     TYPE_UINT32  = 6,
     TYPE_FLOAT   = 7,
-    TYPE_DOUBLE  = 8
+    TYPE_DOUBLE  = 8,
+    TYPE_STRING  = 9
 };
 
 #define PARAM_BYTE_SLOT     50      //Number of bytes reserved to param's information
@@ -253,6 +266,12 @@ enum data_types {
 /** \name QB Move Information Strings */
 /** \{ */
 #define INFO_ALL        0 ///< All system information.
+#define INFO_READING    1 ///< Cycles information.
+#define GET_SD_PARAM    2 ///< Read Firmware Parameters from SD file.
+#define GET_SD_DATA     3 ///< Read Usage Data from SD file.
+#define GET_SD_FS_TREE  4 ///< Get info on SD card filesystem tree.
+#define GET_SD_EMG_HIST 5 ///< Read recent EMG history from SD file
+#define GET_SD_R01_SUMM 6 ///< Get R01 project summary statistics
 
 /** \} */
 

@@ -69,6 +69,7 @@
 #if (defined(_WIN32) || defined(_WIN64))
     #include <windows.h>
 #else
+    #include <sys/time.h>
     #define INVALID_HANDLE_VALUE    -1
 #endif
 
@@ -76,13 +77,21 @@
     #include <termios.h>
 #endif
 
-#define BAUD_RATE_T_2000000     0           //< Define to identify 2M baudrate
-#define BAUD_RATE_T_460800      1           //< Define to identify 460.8k baudrate
+#define BAUD_RATE_T_57600   0                //< Define to identify 57600 baudrate
+#define BAUD_RATE_T_115200	1                //< Define to identify 115200 baudrate
+#define BAUD_RATE_T_460800	2                //< Define to identify 460800 baudrate
+#define BAUD_RATE_T_1000000	3                //< Define to identify 1000000 baudrate
+#define BAUD_RATE_T_2000000	4                //< Define to identify 2000000 baudrate
 #define MAX_WATCHDOG_TIME       500         //< Maximum watchdog timer time
 #define READ_TIMEOUT            4000        //< Timeout on readings
 
 #include "commands.h"
 #include <stdint.h>
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 
 //==============================================================================
@@ -133,7 +142,7 @@ struct comm_settings
  *  \endcode
 **/
 
-int RS485listPorts( char list_of_ports[10][255] );
+int RS485listPorts( char list_of_ports[80][255] );
 
 //================================================================     openRS485
 
@@ -161,12 +170,18 @@ int RS485listPorts( char list_of_ports[10][255] );
 **/
 
 #if !(defined(_WIN32) || defined(_WIN64)) && !(defined(__APPLE__)) //only for linux
-    void openRS485( comm_settings *comm_settings_t, const char *port_s, int BAUD_RATE = B2000000);
+    // void openRS485( comm_settings *comm_settings_t, const char *port_s, int BAUD_RATE = B2000000);
+    void openRS485( comm_settings *comm_settings_t, const char *port_s, int BAUD_RATE);
 #elif !(defined(_WIN32) || defined(_WIN64)) && (defined(__APPLE__)) //only for mac
-    void openRS485( comm_settings *comm_settings_t, const char *port_s, int BAUD_RATE = 2000000);
+    // void openRS485( comm_settings *comm_settings_t, const char *port_s, int BAUD_RATE = 2000000);
+    void openRS485( comm_settings *comm_settings_t, const char *port_s, int BAUD_RATE);
 #else
-    void openRS485( comm_settings *comm_settings_t, const char *port_s, int BAUD_RATE = 2000000);
+    // void openRS485( comm_settings *comm_settings_t, const char *port_s, int BAUD_RATE = 2000000);
+    void openRS485( comm_settings *comm_settings_t, const char *port_s, int BAUD_RATE);
+    // int BAUD_RATE = 2000000;
+    // void openRS485( comm_settings *comm_settings_t, const char *port_s, int BAUD_RATE);
 #endif
+int openRS485Baud(comm_settings *settings, const char *port, int baudrate);
 
 
 //===============================================================     closeRS485
@@ -345,6 +360,7 @@ int commPing( comm_settings *comm_settings_t, int id );
 
 void commActivate( comm_settings *comm_settings_t, int id, char activate );
 
+
 //============================================================     commSetBaudRate
 
 /** This function sets the baudrate of communication.
@@ -426,7 +442,7 @@ void commSetWatchDog( comm_settings *comm_settings_t, int id, short int wdt);
  *  \endcode
 **/
 
-void commSetInputs( comm_settings *comm_settings_t, int id, short int inputs[]);
+int commSetInputs( comm_settings *comm_settings_t, int id, short int inputs[]);
 
 //============================================================     commSetPosStiff
 
@@ -598,6 +614,72 @@ int commGetCounters( comm_settings *comm_settings_t, int id, short unsigned int 
 **/
 
 int commGetCurrents( comm_settings *comm_settings_t, int id, short int currents[2] );
+
+//============================================================     commSetSynergies // [ADS]
+
+/** This function send reference inputs to the qbSoftHand2 Research connected to the serial
+ *  port.
+ *
+ *  \param  comm_settings_t     A _comm_settings_ structure containing info about the
+ *                              communication settings.
+ *
+ *  \param  id                  The device's id number.
+ *  \param  synergies_inputs              Input references.
+ *
+ *  \par Example
+ *  \code
+
+    comm_settings   comm_settings_t;
+    int             device_id = 65;
+    short int       synergies_inputs[2];
+
+    openRS485(&comm_settings_t,"/dev/tty.usbserial-128");
+
+    synergies_inputs[0]   = 1000;
+    synergies_inputs[1]   = -1000;
+    commSetSynergies(&comm_settings_t, device_id, synergies_inputs);
+    closeRS485(&comm_settings_t);
+
+ *  \endcode
+**/
+
+int commSetSynergies( comm_settings *comm_settings_t, int id, short int synergies_inputs[]);
+
+//======================================================     commGetSynergies //[ADS]
+
+/** This function gets synergies from a qbSoftHand2 Research connected to the serial
+*  port.
+*
+*  \param  comm_settings_t     A _comm_settings_ structure containing info about the
+*                              communication settings.
+*
+*  \param  id                  The device's id number.
+*  \param  synergies           Synergies.
+*
+*  \return Returns 0 if communication was ok, -1 otherwise.
+*
+*  \par Example
+*  \code
+
+   comm_settings    comm_settings_t;
+   int              device_id = 65;
+   short int        synergies[2];
+
+   openRS485(&comm_settings_t,"/dev/tty.usbserial-128");
+
+   if(!commGetSynergies(&comm_settings_t, device_id, currents))
+       printf("Measurements: %d\t%d\t%d\n",synergies[0], synergies[1]);
+   else
+       puts("Couldn't retrieve synergies.");
+
+   closeRS485(&comm_settings_t);
+
+*  \endcode
+
+**/
+
+int commGetSynergies( comm_settings *comm_settings_t, int id, short int synergies[2] );
+
 
 //=======================================================     commGetCurrAndMeas
 
@@ -778,6 +860,41 @@ int commGetAccelerations(comm_settings *comm_settings_t, int id, short int measu
 
 int commGetActivate( comm_settings *comm_settings_t, int id, char *activate );
 
+//==========================================================     commGetCycleTime // [ADS]
+
+/** This function gets the firmware cycle time of a qbMove or a qbHand connected to the serial
+ *  port.
+ *
+ *  \param  comm_settings_t     A _comm_settings_ structure containing info about the
+ *                              communication settings.
+ *
+ *  \param  id              The device's id number.
+ *  \param  cycle_duration  Firmware cycle time.
+ *
+ *  \return Returns 0 if communication was ok, -1 otherwise.
+ *
+ *  \par Example
+ *  \code
+
+    comm_settings comm_settings_t;
+    int     device_id = 65;
+    int32   cycle_duration;
+
+    openRS485(&comm_settings_t,"/dev/tty.usbserial-128");
+
+    if(!commGetCycleTime(&comm_settings_t, DEVICE_ID, cycle_duration))
+        printf("FW cycle duration: %d\n", &cycle_duration);
+    else
+        puts("Couldn't retrieve FW cycle duration.");
+
+    closeRS485(&comm_settings_t);
+
+ *  \endcode
+
+**/
+
+int commGetCycleTime( comm_settings *comm_settings_t, int id, int cycle_duration );
+
 
 //==============================================================     commGetInfo
 
@@ -808,6 +925,7 @@ int commGetActivate( comm_settings *comm_settings_t, int id, char *activate );
 **/
 
 int commGetInfo( comm_settings *comm_settings_t, int id, short int info_type, char *info );
+int commGetInfoSized(comm_settings *settings, int id, short int info_type, char *info, size_t capacity);
 
 
 //==============================================================     commBootloader
@@ -873,7 +991,7 @@ int commCalibrate(comm_settings *comm_settings_t, int id);
 *
 *  \param  id                  The device's id number.
 *  \param  speed               The speed of hand closure and opening [0 - 200]
-*  \param  repetitions         The nnumber of closures needed to be done [0 - 32767]
+*  \param  repetitions         The number of closures needed to be done [0 - 32767]
 *
 *  \par Example
 *  \code
@@ -980,6 +1098,7 @@ int commSetZeros( comm_settings *comm_settings_t,
 int commGetParamList(comm_settings *comm_settings_t, int id, unsigned short index,
                     void *values, unsigned short value_size, unsigned short num_of_values, 
                     uint8_t *buffer);
+int commReadParamList(comm_settings *settings, int id, uint8_t *buffer, size_t capacity);
 
 //============================================================     commStoreParams
 
@@ -1233,6 +1352,10 @@ int commGetJoystick( comm_settings *comm_settings_t, int id, short int joystick[
 /** \} */
 
 // ----------------------------------------------------------------------------
+#ifdef __cplusplus
+}
+#endif
+
 #endif
 
 /* [] END OF FILE */

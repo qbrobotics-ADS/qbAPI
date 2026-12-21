@@ -76,6 +76,7 @@
 #endif
 
 #include "qbmove_communications.h"
+#include "serial_text.h"
 #include "commands.h"
 
 
@@ -150,20 +151,20 @@ void hexdump(void *mem, unsigned int len)
 //                                                               RS485listPorts
 //==============================================================================
 
-int RS485listPorts( char list_of_ports[10][255] )
+int RS485listPorts( char list_of_ports[80][255] )
 {
     //////////////////////////////   WINDOWS   //////////////////////////////
 #if (defined(_WIN32) || defined(_WIN64))
 
     HANDLE port;
     int i, h;
+    int maxCOM = 80; // maximum number of COM ports that can be found
     char aux_string[255];
 	char aux_port_str[255];
 
     h = 0;
 
-    for(i = 1; i < 20; ++i) {
-        strcpy(list_of_ports[i], "");
+    for(i = 1; i < maxCOM; ++i) { 
         sprintf(aux_string, "\\\\.\\COM%d", i);
         port = CreateFile(aux_string, GENERIC_WRITE|GENERIC_READ,
                 0, NULL, OPEN_EXISTING, 0, NULL);
@@ -186,9 +187,12 @@ int RS485listPorts( char list_of_ports[10][255] )
     int i = 0;
 
     directory = opendir("/dev");
+    if (!directory)
+        return 0;
 
     while ( ( directory_p = readdir(directory) ) && i < 10 ) {
-        if (strstr(directory_p->d_name, "tty.usbserial") || strstr(directory_p->d_name, "ttyUSB")) {
+        if (strstr(directory_p->d_name, "tty.usbserial") || strstr(directory_p->d_name, "ttyUSB") || strstr(directory_p->d_name, "rfcomm")
+                || strstr(directory_p->d_name, "ttyACM") || strstr(directory_p->d_name, "tty.NMMI")) {
             strcpy(list_of_ports[i], "/dev/" );
             strcat(list_of_ports[i], directory_p->d_name);
             i++;
@@ -208,6 +212,21 @@ int RS485listPorts( char list_of_ports[10][255] )
 //                                                                openRS485
 //==============================================================================
 
+
+int openRS485Baud(comm_settings *settings, const char *port, int baudrate) {
+#if !(defined(_WIN32) || defined(_WIN64) || defined(__APPLE__))
+    switch (baudrate) {
+        case 57600:   baudrate = B57600; break;
+        case 115200:  baudrate = B115200; break;
+        case 460800:  baudrate = B460800; break;
+        case 1000000: baudrate = B1000000; break;
+        case 2000000: baudrate = B2000000; break;
+        default: return -1;
+    }
+#endif
+    openRS485(settings, port, baudrate);
+    return settings->file_handle == INVALID_HANDLE_VALUE ? -1 : 0;
+}
 
 void openRS485(comm_settings *comm_settings_t, const char *port_s, int BAUD_RATE)
 {
@@ -236,7 +255,8 @@ void openRS485(comm_settings *comm_settings_t, const char *port_s, int BAUD_RATE
 
     dcb.DCBlength = sizeof (DCB);
 
-    GetCommState(comm_settings_t->file_handle, &dcb);
+    if (!GetCommState(comm_settings_t->file_handle, &dcb))
+        goto error;
     dcb.BaudRate  = BAUD_RATE;
     dcb.Parity    = NOPARITY;
     dcb.StopBits  = ONESTOPBIT;
@@ -257,7 +277,8 @@ void openRS485(comm_settings *comm_settings_t, const char *port_s, int BAUD_RATE
     dcb.ByteSize = 8;                 // Number of bits/byte, 4-8
 
     dcb.DCBlength = sizeof(DCB);
-    SetCommState(comm_settings_t->file_handle, &dcb);
+    if (!SetCommState(comm_settings_t->file_handle, &dcb))
+        goto error;
 
     //Set up Input/Output buffer size
     SetupComm(comm_settings_t->file_handle, 100, 100);
@@ -279,6 +300,7 @@ error:
 
     if (comm_settings_t->file_handle != INVALID_HANDLE_VALUE){
         CloseHandle(comm_settings_t->file_handle);
+        comm_settings_t->file_handle = INVALID_HANDLE_VALUE;
     }
 
 //////////////////////////////   UNIX CODE   //////////////////////////////
@@ -374,9 +396,10 @@ error:
 
     struct serial_struct serinfo;
 
-    ioctl(comm_settings_t->file_handle, TIOCGSERIAL, &serinfo);
-    serinfo.flags |= ASYNC_LOW_LATENCY;
-    ioctl(comm_settings_t->file_handle, TIOCSSERIAL, &serinfo);
+    if (ioctl(comm_settings_t->file_handle, TIOCGSERIAL, &serinfo) == 0) {
+        serinfo.flags |= ASYNC_LOW_LATENCY;
+        ioctl(comm_settings_t->file_handle, TIOCSSERIAL, &serinfo);
+    }
     
 #endif
 
@@ -451,7 +474,7 @@ int RS485read(comm_settings *comm_settings_t, int id, char *package)
 #if (defined(_WIN32) || defined(_WIN64))
     DWORD data_in_bytes = 0;
 
-    if (!ReadFile(comm_settings_t->file_handle, data_in, 4, &data_in_bytes, NULL))
+    if (!ReadFile(comm_settings_t->file_handle, data_in, 4, &data_in_bytes, NULL) || data_in_bytes != 4)
         return -1;
 
     // Control ID
@@ -460,8 +483,11 @@ int RS485read(comm_settings *comm_settings_t, int id, char *package)
     }
 
     package_size = data_in[3];
+    if (package_size < 2 || data_in[0] != ':' || data_in[1] != ':')
+        return -1;
 
-    if (!ReadFile(comm_settings_t->file_handle, data_in, package_size, &data_in_bytes, NULL))
+    if (!ReadFile(comm_settings_t->file_handle, data_in, package_size, &data_in_bytes, NULL)
+        || data_in_bytes != package_size)
         return -1;
 
 // UNIX
@@ -479,7 +505,7 @@ int RS485read(comm_settings *comm_settings_t, int id, char *package)
         ioctl(comm_settings_t->file_handle, FIONREAD, &n_bytes);
     }
 
-    if (!read(comm_settings_t->file_handle, data_in, 4)) {
+    if (read(comm_settings_t->file_handle, data_in, 4) != 4) {
 
         return -1;
     }
@@ -491,6 +517,8 @@ int RS485read(comm_settings *comm_settings_t, int id, char *package)
 
 
     package_size = data_in[3];
+    if (package_size < 2 || data_in[0] != ':' || data_in[1] != ':')
+        return -1;
 
     gettimeofday(&start, NULL);
     gettimeofday(&now, NULL);
@@ -502,7 +530,7 @@ int RS485read(comm_settings *comm_settings_t, int id, char *package)
         ioctl(comm_settings_t->file_handle, FIONREAD, &n_bytes);
     }
 
-    if (!read(comm_settings_t->file_handle, data_in, package_size)) {
+    if (read(comm_settings_t->file_handle, data_in, package_size) != (ssize_t)package_size) {
         return -3;
     }
 
@@ -798,7 +826,27 @@ void commSetBaudRate(comm_settings *comm_settings_t, int id, short int baudrate)
     data_out[2] = (unsigned char) id;
     data_out[3] = 3;
     data_out[4] = CMD_SET_BAUDRATE;                         // command
-    data_out[5] = (baudrate == BAUD_RATE_T_2000000) ? 3 : 13; // Set Prescaler
+    //data_out[5] = (baudrate == BAUD_RATE_T_2000000) ? 3 : 13; // Set Prescaler
+    switch (baudrate) {
+        case BAUD_RATE_T_57600:
+            data_out[5] = 104;  // Set prescaler for 57600 baud rate
+            break;
+        case BAUD_RATE_T_115200:
+            data_out[5] = 52;  // Set prescaler for 115200 baud rate
+            break;
+        case BAUD_RATE_T_460800:
+            data_out[5] = 13;   // Set prescaler for 460800 baud rate
+            break;
+        case BAUD_RATE_T_1000000:
+            data_out[5] = 6;   // Set prescaler for 1000000 baud rate 
+            break;
+        case BAUD_RATE_T_2000000:
+            data_out[5] = 3;  // Set prescaler for 2000000 baud rate
+            break;
+        default:
+            data_out[5] = 3;  // Default prescaler for default baudrate
+            break;
+    }
     data_out[6] = checksum(data_out + 4, 2);                // checksum
 
 #if (defined(_WIN32) || defined(_WIN64))
@@ -908,7 +956,7 @@ int commGetActivate(comm_settings *comm_settings_t, int id, char *activate){
 // This function send reference inputs to the qb move.
 //==============================================================================
 
-void commSetInputs(comm_settings *comm_settings_t, int id, short int inputs[]) {
+int commSetInputs(comm_settings *comm_settings_t, int id, short int inputs[]) {
 
     char data_out[BUFFER_SIZE];         // output data buffer
 
@@ -933,13 +981,57 @@ void commSetInputs(comm_settings *comm_settings_t, int id, short int inputs[]) {
     data_out[9] = checksum(data_out + 4, 5);   // checksum
 
 #if (defined(_WIN32) || defined(_WIN64))
-    WriteFile(comm_settings_t->file_handle, data_out, 10, &package_size_out, NULL);
+    return WriteFile(comm_settings_t->file_handle, data_out, 10, &package_size_out, NULL)
+           && package_size_out == 10 ? 0 : -1;
 #else
     ioctl(comm_settings_t->file_handle, FIONREAD, &n_bytes);
     if(n_bytes)
         read(comm_settings_t->file_handle, package_in, n_bytes);
 
-    write(comm_settings_t->file_handle, data_out, 10);
+    return write(comm_settings_t->file_handle, data_out, 10) == 10 ? 0 : -1;
+#endif
+
+}
+
+//==============================================================================
+//                                                               commSetSynergies // [ADS]
+//==============================================================================
+// This function send synergies reference inputs to the qbSoftHand2 Research.
+//==============================================================================
+
+int commSetSynergies(comm_settings *comm_settings_t, int id, short int synergies_inputs[]) {
+
+    char data_out[BUFFER_SIZE];         // output data buffer
+
+#if (defined(_WIN32) || defined(_WIN64))
+    DWORD package_size_out;             // for serial port access
+#else
+    unsigned char package_in[BUFFER_SIZE];
+    int n_bytes;
+#endif
+
+
+    data_out[0] = ':';
+    data_out[1] = ':';
+    data_out[2] = (unsigned char) id;
+    data_out[3] = 6;
+
+    data_out[4] = CMD_SET_SYNERGIES;                // command
+    data_out[5] = ((char *) &synergies_inputs[0])[1];
+    data_out[6] = ((char *) &synergies_inputs[0])[0];
+    data_out[7] = ((char *) &synergies_inputs[1])[1];
+    data_out[8] = ((char *) &synergies_inputs[1])[0];
+    data_out[9] = checksum(data_out + 4, 5);   // checksum
+
+#if (defined(_WIN32) || defined(_WIN64))
+    return WriteFile(comm_settings_t->file_handle, data_out, 10, &package_size_out, NULL)
+           && package_size_out == 10 ? 0 : -1;
+#else
+    ioctl(comm_settings_t->file_handle, FIONREAD, &n_bytes);
+    if(n_bytes)
+        read(comm_settings_t->file_handle, package_in, n_bytes);
+
+    return write(comm_settings_t->file_handle, data_out, 10) == 10 ? 0 : -1;
 #endif
 
 }
@@ -1266,11 +1358,66 @@ int commGetCurrents(comm_settings *comm_settings_t, int id, short int currents[2
     return 0;
 }
 
+//==============================================================================
+//                                                          commGetSynergies     // [ADS]
+//==============================================================================
+// This function gets synergies from the qbSoftHand2 Research.
+//==============================================================================
+
+int commGetSynergies(comm_settings *comm_settings_t, int id, short int synergies[2]) {
+
+    char data_out[BUFFER_SIZE];         // output data buffer
+    char package_in[BUFFER_SIZE];       // output data buffer
+    int package_in_size;
+
+#if (defined(_WIN32) || defined(_WIN64))
+    DWORD package_size_out;             // for serial port access
+#else
+    int n_bytes;
+#endif
+
+//=================================================		preparing packet to send
+
+    data_out[0] = ':';
+    data_out[1] = ':';
+    data_out[2] = (unsigned char) id;
+    data_out[3] = 2;
+    data_out[4] = CMD_GET_SYNERGIES;             // command
+    data_out[5] = CMD_GET_SYNERGIES;             // checksum
+
+#if (defined(_WIN32) || defined(_WIN64))
+    if (!WriteFile(comm_settings_t->file_handle, data_out, 6, &package_size_out, NULL)
+            || package_size_out != 6)
+        return -1;
+#else
+    ioctl(comm_settings_t->file_handle, FIONREAD, &n_bytes);
+    if(n_bytes)
+        read(comm_settings_t->file_handle, package_in, n_bytes);
+
+    if (write(comm_settings_t->file_handle, data_out, 6) != 6)
+        return -1;
+#endif
+
+
+    package_in_size = RS485read(comm_settings_t, id, package_in);
+    if (package_in_size != 6 || (unsigned char) package_in[0] != CMD_GET_SYNERGIES)
+        return -1;
+//==============================================================	 get packet
+
+    ((char *) &synergies[0])[0] = package_in[2];
+    ((char *) &synergies[0])[1] = package_in[1];
+
+    ((char *) &synergies[1])[0] = package_in[4];
+    ((char *) &synergies[1])[1] = package_in[3];
+
+    return 0;
+}
+
 
 //==============================================================================
 //                                                          commGetEmg
 //==============================================================================
-// This function gets currents from the QB Move.
+// This function gets EMG sensor measurements from QB hand..
 //==============================================================================
 
 int commGetEmg(comm_settings *comm_settings_t, int id, short int emg[2]) {
@@ -1556,82 +1703,70 @@ int commGetAccelerations(comm_settings *comm_settings_t, int id, short int measu
 // This function gets a string of information from the QB Move.
 //==============================================================================
 
-int commGetInfo(comm_settings *comm_settings_t, int id, short int info_type, char *buffer) {
-
-    char data_out[BUFFER_SIZE];             // output data buffer
-
-#if (defined(_WIN32) || defined(_WIN64))
-    DWORD package_size_out;                 // for serial port access
-    DWORD n_bytes_in = 0;
-    unsigned char aux;
-    int i = 0;
-#else
-    int bytes;
-    int count = 0;
-    const int size = 512;
-    char aux_buffer[size];
-#endif
-
-    strcpy(buffer, "");
-
-//=================================================		preparing packet to send
-
-    data_out[0] = ':';
-    data_out[1] = ':';
-    data_out[2] = (unsigned char) id;
-    data_out[3] = 4;
-    data_out[4] = CMD_GET_INFO;                        // command
-    data_out[5] = ((unsigned char *) &info_type)[1];   // parameter type
-    data_out[6] = ((unsigned char *) &info_type)[0];   // parameter type
-    data_out[7] = checksum(data_out + 4, 3);           // checksum
-
-
-#if (defined(_WIN32) || defined(_WIN64))
-    WriteFile(comm_settings_t->file_handle, data_out, 8, &package_size_out, NULL);
-
-    n_bytes_in = 1;
-
+int exchangeSerialText(comm_settings *settings, const char *request, size_t request_size,
+                       char *buffer, size_t capacity, int first_read_attempts) {
+    if (!capacity)
+        return -1;
+    buffer[0] = 0;
+    size_t count = 0;
+#if defined(_WIN32) || defined(_WIN64)
+    DWORD sent;
+    if (!WriteFile(settings->file_handle, request, (DWORD)request_size, &sent, NULL)
+            || sent != request_size)
+        return -1;
     Sleep(200);
-
-    while(n_bytes_in) {
-        ReadFile(comm_settings_t->file_handle, &aux, 1, &n_bytes_in, NULL);
-        if(n_bytes_in)
-            buffer[i] = aux;
-        i++;
+    while (true) {
+        DWORD received;
+        char byte;
+        if (!ReadFile(settings->file_handle, &byte, 1, &received, NULL))
+            return -1;
+        if (received) {
+            if (count == capacity - 1)
+                return -1;
+            buffer[count++] = byte;
+            buffer[count] = 0;
+        } else if (count || --first_read_attempts == 0) {
+            break;
+        }
     }
-
 #else
-
-    write(comm_settings_t->file_handle, data_out, 8);
-
+    if (write(settings->file_handle, request, request_size) != (ssize_t)request_size)
+        return -1;
     usleep(200000);
-
-    while(1) {
+    while (true) {
         usleep(50000);
-
-        if(ioctl(comm_settings_t->file_handle, FIONREAD, &bytes) < 0)
-            break;
-
-        if(bytes == 0)
-            break;
-
-        if(bytes > size)
-            bytes = size;
-
-        read(comm_settings_t->file_handle, aux_buffer, bytes);
-
-        strncpy(buffer + count, aux_buffer, bytes);
-
-        count += bytes;
+        int available;
+        if (ioctl(settings->file_handle, FIONREAD, &available) < 0)
+            return -1;
+        if (!available) {
+            if (count || --first_read_attempts == 0)
+                break;
+            continue;
+        }
+        char chunk[512];
+        size_t length = available < (int)sizeof(chunk) ? (size_t)available : sizeof(chunk);
+        ssize_t received = read(settings->file_handle, chunk, length);
+        if (received <= 0 || (size_t)received >= capacity - count)
+            return -1;
+        memcpy(buffer + count, chunk, (size_t)received);
+        count += (size_t)received;
+        buffer[count] = 0;
     }
-
-    strcpy(buffer + count, "\0");
 #endif
-
-    return 0;
+    return count ? 0 : -1;
 }
 
+int commGetInfoSized(comm_settings *settings, int id, short int info_type, char *buffer, size_t capacity) {
+    char request[] = { ':', ':', (char)id, 4, (char)CMD_GET_INFO,
+                      (char)(info_type >> 8), (char)info_type, 0 };
+    request[7] = checksum(request + 4, 3);
+    int attempts = (info_type == GET_SD_FS_TREE || info_type == GET_SD_EMG_HIST) ? 80 : 1;
+    return exchangeSerialText(settings, request, sizeof(request), buffer, capacity, attempts);
+}
 
+int commGetInfo(comm_settings *settings, int id, short int info_type, char *buffer) {
+    return commGetInfoSized(settings, id, info_type, buffer, SIZE_MAX);
+}
 
 //==============================================================================
 //                                                                commBootloader
@@ -1681,7 +1816,7 @@ int commBootloader(comm_settings *comm_settings_t, int id) {
 //==============================================================================
 //                                                                 commCalibrate
 //==============================================================================
-//  This function starts the caliobration of the stiffness
+//  This function starts the calibration of the stiffness
 //==============================================================================
 
 
@@ -1841,9 +1976,12 @@ int commSetZeros(   comm_settings *comm_settings_t,
 // This function gets the list of parameters of the device or sets one of them
 //==============================================================================
 
-int commGetParamList(comm_settings *comm_settings_t, int id, unsigned short index,
+static int commGetParamListImpl(comm_settings *comm_settings_t, int id, unsigned short index,
                     void *values, unsigned short value_size, unsigned short num_of_values,
-                    uint8_t *param_buffer) {
+                    uint8_t *param_buffer, size_t capacity) {
+
+    if ((unsigned int)value_size * num_of_values > 251 || (value_size && num_of_values && !values))
+        return -1;
 
     char data_out[BUFFER_SIZE];         // output data buffer
     char package_in[BUFFER_SIZE];
@@ -1851,14 +1989,8 @@ int commGetParamList(comm_settings *comm_settings_t, int id, unsigned short inde
 
 #if (defined(_WIN32) || defined(_WIN64))
     DWORD package_size_out;             // for serial port access
-    DWORD n_bytes_in = 0;
-    unsigned char aux;
-    int i = 0;
 #else
     int bytes;
-    int count = 0;
-    const int size = 512;
-    int8_t aux_buffer[size];
 #endif
 
 //================================================      preparing packet to send
@@ -1884,45 +2016,12 @@ int commGetParamList(comm_settings *comm_settings_t, int id, unsigned short inde
 
 //==============================================================  get packet
 
-    if(!index) {        //The package must be read only when asking for all parameters information
-        #if (defined(_WIN32) || defined(_WIN64))
-            WriteFile(comm_settings_t->file_handle, data_out, 8, &package_size_out, NULL);
-
-            n_bytes_in = 1;
-
-            Sleep(200);
-
-            while(n_bytes_in) {
-                ReadFile(comm_settings_t->file_handle, &aux, 1, &n_bytes_in, NULL);
-                if(n_bytes_in)
-                    param_buffer[i] = aux;
-                i++;
-            }
-
-        #else
-
-            write(comm_settings_t->file_handle, data_out, 8);
-
-            usleep(200000);
-            while(1) {
-                usleep(50000);
-                if(ioctl(comm_settings_t->file_handle, FIONREAD, &bytes) < 0) {
-                    break;
-                }
-                if(bytes == 0) {
-                    break;
-                }
-                if(bytes > size)
-                    bytes = size;
-
-                read(comm_settings_t->file_handle, aux_buffer, bytes);
-
-                memcpy(param_buffer + count, aux_buffer, bytes);
-
-                count += bytes;
-            }
-
-        #endif
+    if (!index) {
+        if (capacity < 6 || !param_buffer || exchangeSerialText(comm_settings_t, data_out, 8,
+                (char *)param_buffer, capacity, 1) < 0)
+            return -1;
+        return param_buffer[0] == ':' && param_buffer[1] == ':'
+                && param_buffer[4] == CMD_GET_PARAM_LIST ? 0 : -1;
     }
 
     else {      //Param setting 
@@ -1939,7 +2038,7 @@ int commGetParamList(comm_settings *comm_settings_t, int id, unsigned short inde
 
             package_in_size = RS485read(comm_settings_t, id, package_in);
 
-            if ( (package_in_size < 0) || (package_in[0] == ACK_ERROR) ) {
+            if (package_in_size < 0) {
                 return package_in_size;
             }
 
@@ -1951,6 +2050,15 @@ int commGetParamList(comm_settings *comm_settings_t, int id, unsigned short inde
     }
 
     return 0;
+}
+
+int commGetParamList(comm_settings *settings, int id, unsigned short index, void *values,
+                      unsigned short value_size, unsigned short count, uint8_t *buffer) {
+    return commGetParamListImpl(settings, id, index, values, value_size, count, buffer, SIZE_MAX);
+}
+
+int commReadParamList(comm_settings *settings, int id, uint8_t *buffer, size_t capacity) {
+    return commGetParamListImpl(settings, id, 0, NULL, 0, 0, buffer, capacity);
 }
 
 //==============================================================================
